@@ -7,7 +7,7 @@
     python -X utf8 build.py            # обрабатывает все папки в raw/
     python -X utf8 build.py --my-team "VA-BANK"   # команда, которую подсвечивать по умолчанию
 
-Каждая папка raw/Stat_<N>d_<YY-MM-DD>/ — выгрузка после игрового дня N.
+Каждая папка raw/Stat_<N>d_<YY-MM-DD>/ - выгрузка после игрового дня N.
 Из самой свежей папки берутся файлы команд (накопительные), таблица, рейтинг и номинации.
 Из всех папок берутся протоколы игр (Игра №…), чтобы не терять пятёрки и четверти прошлых дней.
 """
@@ -63,7 +63,7 @@ def stat_folders():
         name = os.path.basename(d)
         m = re.match(r'Stat_(\d+)d_(\d\d)-(\d\d)-(\d\d)', name)
         if not m: continue
-        # число перед d — номер дивизиона, а не тура; тур = порядковый номер папки по дате
+        # число перед d - номер дивизиона, а не тура; тур = порядковый номер папки по дате
         date = f"20{m.group(2)}-{m.group(3)}-{m.group(4)}"
         inner = os.path.join(d, name)
         folder = inner if os.path.isdir(inner) else d
@@ -242,7 +242,7 @@ def team_totals(players):
     return t
 
 def advanced(me, op, games):
-    """me/op — суммарные тоталы команды и соперников за games игр."""
+    """me/op - суммарные тоталы команды и соперников за games игр."""
     P = (me['poss'] + op['poss']) / 2 or 1
     d = dict(
         g=games, pts=me['pts'] / games, opp=op['pts'] / games, diff=(me['pts'] - op['pts']) / games,
