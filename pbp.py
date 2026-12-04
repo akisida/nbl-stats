@@ -88,10 +88,10 @@ def derive(events, home, away):
                 if src[tm] == 'tov': T['pot'] += pts; p['pot'] += pts
                 if src[tm] == 'oreb': T['scp'] += pts; p['scp'] += pts
                 if clutch: T['clutch_pts'] += pts; p['clutch_pts'] += pts; teams[op]['clutch_opp'] += pts
-            if clutch and e['ev'] in ('fga2', 'fga3'):
+            # в протоколе «попытка» - это промах, «попадание» - отдельное событие
+            if clutch and e['ev'] in ('fga2', 'fga3', 'fgm2', 'fgm3'):
                 p = P(tm, e['player']); p['clutch_fga'] += 1; T['clutch_fga'] += 1
-                if any(x['ev'] in ('fgm2', 'fgm3') and x['team'] == tm and x['player'] == e['player'] for x in row):
-                    p['clutch_fgm'] += 1; T['clutch_fgm'] += 1
+                if e['ev'] in ('fgm2', 'fgm3'): p['clutch_fgm'] += 1; T['clutch_fgm'] += 1
             # смена владения
             if e['ev'] in ('fgm2', 'fgm3'):
                 src[tm] = 'other'; src[op] = 'score'
