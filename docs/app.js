@@ -223,7 +223,7 @@ const SHOOTING_COLS = [
 function playerCols(withTeam = true, perGame = true) {
   const g = perGame;
   const c = [
-    { key: 'name', label: 'Игрок', l: true, fmt: (v, r) => `${r.num != null ? `<b>#${r.num}</b> ` : ''}${esc(v)}${r.pos ? `<span class="badge">${esc(r.pos)}</span>` : ''}` },
+    { key: 'name', label: 'Игрок', l: true, fmt: (v, r) => `${r.num != null ? `<b>#${r.num}</b> ` : ''}${r.num != null && r.team ? playerLink(r) : esc(v)}${r.pos ? `<span class="badge">${esc(r.pos)}</span>` : ''}` },
   ];
   if (withTeam) c.push({ key: 'team', label: 'Команда', l: true, fmt: v => teamLink(v) });
   c.push(
@@ -359,10 +359,11 @@ function pageTeam(name) {
   // остаток
   if (t.remaining.length) {
     h += `<h2>Оставшиеся соперники</h2><div class="grid three">` + t.remaining.map(o => { const T = D.teams[o], oa = T.adv;
-      return `<div class="card"><h3>${teamLink(o)} <span class="muted">${oa.w}-${oa.l}, Net ${sgn(oa.net)}</span></h3>
+      return `<div class="card"><h3>${teamLink(o)} <span class="muted">${oa.w}-${oa.l}, Net ${sgn(oa.net)}</span> <a class="badge" href="#/compare/${encodeURIComponent(name)}/${encodeURIComponent(o)}">сравнить</a></h3>
         <div class="tiny" style="margin-bottom:.4rem">атака ${f1(oa.ortg)} (${rankOf(teams.map(x => x.adv.ortg), oa.ortg, 'hi')}) · защита ${f1(oa.drtg)} (${rankOf(teams.map(x => x.adv.drtg), oa.drtg, 'lo')}) · темп ${f1(oa.pace)}</div>
         ${scoutNotes(T)}</div>`; }).join('') + '</div>';
   }
+  h += teamExtras(t);
   // состав
   const pl = t.players.filter(p => p.g > 0);
   h += `<h2>Состав · средние за игру</h2><div class="card">${table('team_pl_' + name, pl, playerCols(false, true), { sort: 'eff_pg' })}</div>`;
@@ -404,10 +405,11 @@ function scoutNotes(T) {
   if (r('ftr', 'hi') <= 3) notes.push(`часто идут в контакт и зарабатывают штрафные (${f1(a.fta)} за игру, попадают ${pc0(a.ft_pct)}%)`);
   if (a.ft_pct < 0.45) notes.push(`плохо бьют штрафные (${pc0(a.ft_pct)}%) — в концовке фолить не страшно`);
   if (r('stl', 'hi') <= 3) notes.push(`много перехватов (${f1(a.stl)}) — аккуратно с передачами`);
+  scoutZones(T).forEach(x => notes.push(x));
   const top = [...T.players].filter(p => p.g >= 2).sort((a, b) => b.eff_pg - a.eff_pg).slice(0, 3);
   const scorer = [...T.players].sort((a, b) => b.ppg - a.ppg)[0];
   let h = notes.length ? '<ul style="margin:.3rem 0 .5rem 1rem;padding:0">' + notes.map(x => `<li>${x}</li>`).join('') + '</ul>' : '';
-  h += `<div class="tiny">Ключевые: ${top.map(p => `${esc(p.name)} (${f1(p.ppg)}+${f1(p.rpg)}+${f1(p.apg)})`).join('; ')}.` +
+  h += `<div class="tiny">Ключевые: ${top.map(p => `${playerLink(p, T.name)} (${f1(p.ppg)}+${f1(p.rpg)}+${f1(p.apg)})`).join('; ')}.` +
     (scorer ? ` Главный скорер — ${esc(scorer.name)}, ${pc0(scorer.pts_share)}% очков команды.` : '') + '</div>';
   return h;
 }
@@ -466,7 +468,7 @@ function boxTable(g, team) {
   const rows = b.players.filter(p => p.min > 0 || p.pts > 0).map(p => ({ ...p, fga: p.a2 + p.a3, fgm: p.m2 + p.m3 }));
   const tot = b.totals;
   return `<div class="card"><h2>${teamLink(team)} <span class="muted">${tot.pts}</span></h2>` + table('box_' + g.game + '_' + team, rows, [
-    { key: 'name', label: 'Игрок', l: true, fmt: (v, r) => `${r.num != null ? `<b>#${r.num}</b> ` : ''}${esc(v)}${r.start ? ' <span class="dim" title="стартовая пятёрка">*</span>' : ''}` },
+    { key: 'name', label: 'Игрок', l: true, fmt: (v, r) => `${r.num != null ? `<b>#${r.num}</b> ` : ''}${r.num != null ? playerLink(r, team) : esc(v)}${r.start ? ' <span class="dim" title="стартовая пятёрка">*</span>' : ''}` },
     { key: 'min', label: 'Мин', fmt: mmss },
     { key: 'pts', label: 'Очки', dir: 'hi', heat: true },
     { key: 'fg', label: 'FG', get: r => r.fga ? r.fgm / r.fga : null, fmt: (v, r) => `${r.fgm}/${r.fga}` },
@@ -514,6 +516,7 @@ function pageGame(no) {
       cmp.map(([k, a, b]) => `<tr><td>${a}</td><td class="l" style="text-align:center;color:var(--text-secondary)">${k}</td><td class="l">${b}</td></tr>`).join('') + '</tbody></table></div></div>';
     h += `<div class="card"><h2>Ход игры</h2>${g.flow && g.flow.length ? flowChart(g) : '<div class="empty">Протокол этой игры в выгрузках не найден (ход счёта и пятёрки есть только в файлах «Игра №…»)</div>'}</div>`;
     h += '</div>';
+    h += gameExtras(g);
     h += '<h2>Статистика игроков</h2>' + boxTable(g, g.home) + '<div style="height:1rem"></div>' + boxTable(g, g.away);
     if (g.lineups && Object.keys(g.lineups).length) {
       h += '<h2>Пятёрки</h2><div class="grid two">' + [g.home, g.away].map(t => {
@@ -576,6 +579,8 @@ function route() {
     else if (parts[0] === 'game') h = pageGame(parts[1]);
     else if (parts[0] === 'nominations') h = pageNominations(q);
     else if (parts[0] === 'my') h = pageMy();
+    else if (parts[0] === 'player') h = pagePlayer(decodeURIComponent(parts[1] || ''), parts[2]);
+    else if (parts[0] === 'compare') h = pageCompare(decodeURIComponent(parts[1] || ''), decodeURIComponent(parts[2] || ''));
     else h = '<div class="empty">Страница не найдена</div>';
   } catch (e) { console.error(e); h = `<div class="empty">Ошибка отображения: ${esc(e.message)}</div>`; }
   app.innerHTML = h;

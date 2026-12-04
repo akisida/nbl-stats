@@ -13,6 +13,8 @@
 """
 import sys, re, os, glob, json, argparse, datetime
 import openpyxl
+import shots, pbp
+from collections import Counter
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RAW = os.path.join(ROOT, 'raw')
@@ -35,6 +37,7 @@ def F(x):
     try: return float(str(x).replace(',', '.'))
     except (TypeError, ValueError): return None
 def clean(s): return re.sub(r'\s+', ' ', str(s)).strip()
+def norm_name(s): return re.sub(r'\s+', ' ', str(s)).strip().upper().replace('Ё', 'Е')
 def pct_cell(s):
     """'36,2% (25/69)' -> (25, 69)"""
     m = re.search(r'\((\d+)/(\d+)\)', str(s)); return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
@@ -211,6 +214,21 @@ def parse_game_file(path):
                 h, a = [int(x) for x in re.findall(r'\d+', str(r[2]))][:2]
                 flow.append([q, sec, h, a])
     g['flow'] = flow
+    # --- карты бросков
+    try:
+        sh = shots.parse_sheets(wb)
+        g['shots'] = {}
+        for (team, num), v in sh['players'].items():
+            g['shots'].setdefault(team, {})[str(num)] = v['shots']
+        g['team_shots'] = sh['team']
+    except Exception as e:
+        print('  ! карты бросков', os.path.basename(path), e); g['shots'] = {}; g['team_shots'] = {}
+    # --- история игры
+    try:
+        ev = pbp.parse(wb['История'], g['home'], g['away'])
+        g['pbp_teams'], g['pbp_players'] = pbp.derive(ev, g['home'], g['away'])
+    except Exception as e:
+        print('  ! история', os.path.basename(path), e); g['pbp_teams'] = {}; g['pbp_players'] = {}
     return g
 
 # ---------------------------------------------------------------- advanced metrics
@@ -299,7 +317,14 @@ def main():
     for gno, G in games.items():
         if gno in protocols:
             p = protocols[gno]
-            G.update(day=p['day'], quarters=p['quarters'], lineups=p['lineups'], flow=p['flow'], extra=p['extra'], bench_pts=p['bench_pts'])
+            G.update(day=p['day'], quarters=p['quarters'], lineups=p['lineups'], flow=p['flow'], extra=p['extra'], bench_pts=p['bench_pts'],
+                     shots=p['shots'], team_shots=p['team_shots'], pbp=p['pbp_teams'], pbp_players=p['pbp_players'])
+            # очки по зонам из карт бросков
+            for tname, sh in p['shots'].items():
+                if tname in G['box']:
+                    zs = shots.summarize([x for v in sh.values() for x in v])
+                    G['box'][tname]['zones'] = zs
+                    G['box'][tname]['paint_pts'] = 2 * (zs['rim'][0] + zs['paint'][0])
         for tname, b in G['box'].items():
             opp = [x for x in G['box'] if x != tname]
             if opp:
@@ -340,24 +365,105 @@ def main():
             kpis = [pl['kpi'] for G in my_games for pl in G['box'][tname]['players'] if pl['num'] == p['num'] and pl['kpi'] is not None]
             starts = sum(1 for G in my_games for pl in G['box'][tname]['players'] if pl['num'] == p['num'] and pl['start'])
             q['pm'] = sum(pms) if pms else None; q['kpi'] = sum(kpis) / len(kpis) if kpis else None; q['starts'] = starts
+            # --- из протоколов: броски по зонам, с передачи, клатч, on/off
+            key_up = norm_name(p['name'])
+            sh_all = []; pp = dict(ast_fgm=0, un_fgm=0, clutch_pts=0, clutch_fga=0, clutch_fgm=0, pot=0, scp=0, q_pts=[0]*5); on_pf = on_pa = 0; on_games = 0; tot_pf = tot_pa = 0
+            for G in my_games:
+                if 'shots' in G and tname in G['shots'] and str(p['num']) in G['shots'][tname]:
+                    sh_all.extend(G['shots'][tname][str(p['num'])])
+                if 'pbp_players' in G:
+                    for k, v in G['pbp_players'].items():
+                        t_, n_ = k.split('|', 1)
+                        if t_ == tname and norm_name(n_) == key_up:
+                            for kk in ('ast_fgm', 'un_fgm', 'clutch_pts', 'clutch_fga', 'clutch_fgm', 'pot', 'scp'): pp[kk] += v[kk]
+                            pp['q_pts'] = [a + b for a, b in zip(pp['q_pts'], v['q_pts'])]
+                if 'lineups' in G and tname in G['lineups']:
+                    on_games += 1
+                    for lu in G['lineups'][tname]:
+                        tot_pf += lu['pf']; tot_pa += lu['pa']
+                        if any(norm_name(x) == key_up for x in lu['players']): on_pf += lu['pf']; on_pa += lu['pa']
+            q['shots'] = sh_all; q['zones'] = shots.summarize(sh_all) if sh_all else None
+            q.update(pp)
+            if on_games:
+                q['on'] = dict(pf=on_pf, pa=on_pa, diff=on_pf - on_pa, games=on_games)
+                q['off'] = dict(pf=tot_pf - on_pf, pa=tot_pa - on_pa, diff=(tot_pf - on_pf) - (tot_pa - on_pa))
+                q['on_off'] = (on_pf - on_pa) / max(on_pf + on_pa, 1) * 10 - ((tot_pf - on_pf) - (tot_pa - on_pa)) / max((tot_pf - on_pf) + (tot_pa - on_pa), 1) * 10
             players.append(q)
         roster = {r['num']: r for r in t['roster']}
         for q in players:
             r = roster.get(q['num'])
             if r: q.update(fio=r['fio'], pos=r['pos'], age=r['age'], height=r['height'], weight=r['weight'])
+        # --- стартовая пятёрка, источники очков, форма
+        starts_c = Counter()
+        for G in my_games:
+            st = tuple(sorted(pl['name'] for pl in G['box'][tname]['players'] if pl['start']))
+            if len(st) == 5: starts_c[st] += 1
+        adv['starting_five'] = [dict(players=list(k), n=v) for k, v in starts_c.most_common(3)]
+        adv['src'] = dict(p2=2 * me['m2'] / (me['pts'] or 1), p3=3 * me['m3'] / (me['pts'] or 1), ft=me['mf'] / (me['pts'] or 1))
+        adv['o_src'] = dict(p2=2 * op['m2'] / (op['pts'] or 1), p3=3 * op['m3'] / (op['pts'] or 1), ft=op['mf'] / (op['pts'] or 1))
+        srt = sorted(my_games, key=lambda x: x['game'])
+        adv['form'] = [G['box'][tname]['adv']['net'] for G in srt]
+        # --- из протоколов
+        proto = [G for G in srt if 'pbp' in G and tname in G['pbp']]
+        adv['n_proto'] = len(proto)
+        if proto:
+            P_ = dict(pot=0, scp=0, o_pot=0, o_scp=0, ast_fgm=0, un_fgm=0, clutch_g=0, clutch_w=0, clutch_pts=0, clutch_opp=0, bench=0, o_bench=0, paint=0, o_paint=0, lead=0, mq=[0]*5)
+            zf = {k: [0, 0] for k in shots.ZONES}; za = {k: [0, 0] for k in shots.ZONES}
+            for G in proto:
+                o = G['box'][tname]['opp']; a_ = G['pbp'][tname]; b_ = G['pbp'][o]
+                P_['pot'] += a_['pot']; P_['scp'] += a_['scp']; P_['o_pot'] += b_['pot']; P_['o_scp'] += b_['scp']
+                P_['ast_fgm'] += a_['ast_fgm']; P_['un_fgm'] += a_['un_fgm']; P_['lead'] += a_['lead_share']
+                P_['mq'] = [x + y for x, y in zip(P_['mq'], a_['margin_q'])]
+                if a_['clutch_game']:
+                    P_['clutch_g'] += 1; P_['clutch_w'] += G['box'][tname]['totals']['pts'] > G['box'][o]['totals']['pts']
+                    P_['clutch_pts'] += a_['clutch_pts']; P_['clutch_opp'] += a_['clutch_opp']
+                bp = G.get('bench_pts') or {}
+                P_['bench'] += bp.get('h' if G['home'] == tname else 'a', 0); P_['o_bench'] += bp.get('h' if G['home'] == o else 'a', 0)
+                P_['paint'] += G['box'][tname].get('paint_pts', 0); P_['o_paint'] += G['box'][o].get('paint_pts', 0)
+                for k in shots.ZONES:
+                    if 'zones' in G['box'][tname]: zf[k][0] += G['box'][tname]['zones'][k][0]; zf[k][1] += G['box'][tname]['zones'][k][1]
+                    if 'zones' in G['box'][o]: za[k][0] += G['box'][o]['zones'][k][0]; za[k][1] += G['box'][o]['zones'][k][1]
+            n_ = len(proto)
+            adv['proto'] = dict(pot=P_['pot'] / n_, scp=P_['scp'] / n_, o_pot=P_['o_pot'] / n_, o_scp=P_['o_scp'] / n_,
+                                ast_share=P_['ast_fgm'] / max(P_['ast_fgm'] + P_['un_fgm'], 1), clutch_g=P_['clutch_g'], clutch_w=P_['clutch_w'],
+                                clutch_pts=P_['clutch_pts'], clutch_opp=P_['clutch_opp'], bench=P_['bench'] / n_, o_bench=P_['o_bench'] / n_,
+                                paint=P_['paint'] / n_, o_paint=P_['o_paint'] / n_, lead_share=P_['lead'] / n_, margin_q=[x / n_ for x in P_['mq']],
+                                zones=zf, o_zones=za)
         team_out[tname] = dict(name=tname, group=group_of.get(tname), info=t['info'], roster=t['roster'], players=players, adv=adv, totals=me, opp_totals=op,
-                               games=[G['game'] for G in sorted(my_games, key=lambda x: x['game'])])
+                               games=[G['game'] for G in srt])
     # сила календаря и оставшиеся соперники
     for tname, T in team_out.items():
         opps = [games[g]['box'][tname]['opp'] for g in T['games']]
         T['adv']['sos'] = sum(net[o] for o in opps) / len(opps) if opps else 0
         grp = [x for x, g in group_of.items() if g == T['group'] and x != tname]
         T['remaining'] = [o for o in grp if o not in opps]
+    # SRS: разница с поправкой на силу соперников (итерации)
+    srs = {t: T['adv']['diff'] for t, T in team_out.items()}
+    for _ in range(50):
+        new = {}
+        for t, T in team_out.items():
+            opps = [games[g]['box'][t]['opp'] for g in T['games']]
+            new[t] = T['adv']['diff'] + (sum(srs[o] for o in opps) / len(opps) if opps else 0)
+        m_ = sum(new.values()) / len(new); srs = {t: v - m_ for t, v in new.items()}
+    order = sorted(team_out, key=lambda t: -net[t]); top = set(order[:len(order) // 2])
+    for t, T in team_out.items():
+        T['adv']['srs'] = srs[t]
+        gs_top = [g for g in T['games'] if games[g]['box'][t]['opp'] in top]; gs_bot = [g for g in T['games'] if games[g]['box'][t]['opp'] not in top]
+        T['adv']['vs_top'] = dict(g=len(gs_top), w=sum(1 for g in gs_top if games[g]['box'][t]['totals']['pts'] > games[g]['box'][games[g]['box'][t]['opp']]['totals']['pts']),
+                                  net=sum(games[g]['box'][t]['adv']['net'] for g in gs_top) / len(gs_top) if gs_top else None)
+        T['adv']['vs_bot'] = dict(g=len(gs_bot), w=sum(1 for g in gs_bot if games[g]['box'][t]['totals']['pts'] > games[g]['box'][games[g]['box'][t]['opp']]['totals']['pts']),
+                                  net=sum(games[g]['box'][t]['adv']['net'] for g in gs_bot) / len(gs_bot) if gs_bot else None)
 
     # лиговые средние
     all_me = team_totals([p for T in team_out.values() for p in T['players']])
     n_games = len([G for G in games.values() if len(G['box']) == 2])
     league = advanced(all_me, all_me, n_games * 2)
+    lz = {k: [0, 0] for k in shots.ZONES}
+    for T in team_out.values():
+        if 'proto' in T['adv']:
+            for k in shots.ZONES: lz[k][0] += T['adv']['proto']['zones'][k][0]; lz[k][1] += T['adv']['proto']['zones'][k][1]
+    league['zones'] = lz
+    league['zone_names'] = shots.ZONE_RU
     league['players_eff_pg'] = sorted([q['eff_pg'] for T in team_out.values() for q in T['players'] if q['g'] >= 2], reverse=True)
 
     noms = parse_nominations(latest['path'])
