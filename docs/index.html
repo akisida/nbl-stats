@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>НБЛ · статистика</title>
+<link rel="stylesheet" href="styles.css">
+<script>
+  // применяем сохранённую тему до отрисовки, чтобы не мигало
+  (function () { var t = localStorage.getItem('theme'); if (t) document.documentElement.setAttribute('data-theme', t); })();
+</script>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <div class="brand"><a href="#/" style="color:inherit">НБЛ</a><small id="brand-sub"></small></div>
+    <nav class="main" id="nav">
+      <a href="#/">Обзор</a>
+      <a href="#/teams">Команды</a>
+      <a href="#/players">Игроки</a>
+      <a href="#/games">Игры</a>
+      <a href="#/nominations">Номинации</a>
+      <a href="#/my" id="nav-my">Моя команда</a>
+    </nav>
+    <div class="top-right">
+      <label class="tiny">Моя команда
+        <select id="my-team"></select>
+      </label>
+      <button class="ghost" id="theme" title="Тема">◐</button>
+    </div>
+  </div>
+</header>
+<main id="app"><div class="empty">Загрузка…</div></main>
+<footer id="footer"></footer>
+<div class="tooltip" id="tooltip"></div>
+<script src="app.js"></script>
+</body>
+</html>
