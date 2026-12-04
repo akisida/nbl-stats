@@ -63,11 +63,13 @@ def stat_folders():
         name = os.path.basename(d)
         m = re.match(r'Stat_(\d+)d_(\d\d)-(\d\d)-(\d\d)', name)
         if not m: continue
-        day = int(m.group(1)); date = f"20{m.group(2)}-{m.group(3)}-{m.group(4)}"
+        # число перед d — номер дивизиона, а не тура; тур = порядковый номер папки по дате
+        date = f"20{m.group(2)}-{m.group(3)}-{m.group(4)}"
         inner = os.path.join(d, name)
         folder = inner if os.path.isdir(inner) else d
-        out.append(dict(day=day, date=date, path=folder, name=name))
-    out.sort(key=lambda x: (x['date'], x['day']))
+        out.append(dict(div=int(m.group(1)), date=date, path=folder, name=name))
+    out.sort(key=lambda x: x['date'])
+    for i, f in enumerate(out): f['day'] = i + 1
     return out
 
 SERVICE = ('Лучшие по номинациям', 'Положение команд', 'Рейтинг команд')
@@ -284,7 +286,7 @@ def main():
     folders = stat_folders()
     if not folders: sys.exit('В raw/ нет папок вида Stat_4d_26-11-14')
     latest = folders[-1]
-    print(f"Папок: {len(folders)}, свежая: {latest['name']} (день {latest['day']}, {latest['date']})")
+    print(f"Папок: {len(folders)}, свежая: {latest['name']} (тур {latest['day']}, {latest['date']})")
 
     standings = parse_standings(latest['path'])
     group_of = {row['team']: g for g, v in standings.items() for row in v['table']}
